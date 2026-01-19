@@ -1,0 +1,7 @@
+services:
+  pdf-compare:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      - DOCKER_CONTAINER=true
