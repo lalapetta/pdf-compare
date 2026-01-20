@@ -26,10 +26,25 @@ def get_pdf_info(pdf_path: str) -> dict:
 
 def start_http_server(directory: str, port: int) -> socketserver.TCPServer:
     """Start a simple HTTP server to serve files from directory."""
-    os.chdir(directory)
-    handler = http.server.SimpleHTTPRequestHandler
-    handler.log_message = lambda *args: None  # Suppress logging
-    server = socketserver.TCPServer(("", port), handler)
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=directory, **kwargs)
+
+        def log_message(self, format, *args):
+            pass  # Suppress logging
+
+        def end_headers(self):
+            # Force PDFs to display inline instead of download
+            if self.path.lower().endswith('.pdf') or '.pdf#' in self.path.lower():
+                self.send_header('Content-Disposition', 'inline')
+            super().end_headers()
+
+        def guess_type(self, path):
+            if path.lower().endswith('.pdf'):
+                return 'application/pdf'
+            return super().guess_type(path)
+
+    server = socketserver.TCPServer(("", port), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server
@@ -96,14 +111,20 @@ def capture_pdf_screenshots(pdf_path: str, output_dir: str = None) -> dict:
             for browser_config in browsers_config:
                 browser_name = browser_config["name"]
 
-                # Launch browser
+                # Launch browser with PDF viewing enabled
                 if browser_config["browser"] == "chromium":
                     browser = p.chromium.launch(
                         headless=True,
-                        channel=browser_config["channel"]
+                        channel=browser_config["channel"],
+                        args=["--disable-pdf-extension"]  # Use built-in PDF viewer
                     )
                 else:
-                    browser = p.firefox.launch(headless=True)
+                    browser = p.firefox.launch(
+                        headless=True,
+                        firefox_user_prefs={
+                            "pdfjs.disabled": False,  # Enable PDF.js viewer
+                        }
+                    )
 
                 # Capture each page
                 for page_idx, page_info in enumerate(pdf_info["pages"]):
@@ -112,7 +133,8 @@ def capture_pdf_screenshots(pdf_path: str, output_dir: str = None) -> dict:
                     viewport_height = max(page_info["height"] + 150, 700)
 
                     context = browser.new_context(
-                        viewport={"width": viewport_width, "height": viewport_height}
+                        viewport={"width": viewport_width, "height": viewport_height},
+                        accept_downloads=False  # Prevent download prompts
                     )
                     page = context.new_page()
 
